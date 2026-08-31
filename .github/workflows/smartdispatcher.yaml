@@ -1,0 +1,149 @@
+name: Smart Dispatcher
+
+on:
+  workflow_dispatch:
+    inputs:
+      risk_level:
+        description: "Risk level"
+        required: true
+        type: choice
+        options:
+          - low
+          - medium
+          - high
+          - critical
+        default: low
+
+      notify:
+        description: "Notify"
+        required: true
+        type: boolean
+        default: false
+
+      dry_run:
+        description: "Dry run"
+        required: true
+        type: boolean
+        default: false
+
+      owner:
+        description: "Owner"
+        required: true
+        type: string
+
+      components:
+        description: "Components (comma-separated)"
+        required: true
+        type: string
+
+run-name: >-
+  ${{ format(
+    '{0} | Owner: {1}{2}',
+    inputs.risk_level,
+    inputs.owner,
+    inputs.dry_run && ' | DRY-RUN' || ''
+  ) }}
+
+jobs:
+
+  classify:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Classify incident
+        run: |
+          echo "Components: ${{ inputs.components }}"
+
+          if [[ "${{ inputs.components }}" == *"database"* ]]; then
+            echo "Contains database: true"
+          else
+            echo "Contains database: false"
+          fi
+
+          if [[ "${{ inputs.components }}" == *"auth"* ]]; then
+            echo "Contains auth: true"
+          else
+            echo "Contains auth: false"
+          fi
+
+          echo "Owner starts with capital letter: ${{ startsWith(inputs.owner, 'A') || startsWith(inputs.owner, 'B') || startsWith(inputs.owner, 'C') || startsWith(inputs.owner, 'D') || startsWith(inputs.owner, 'E') || startsWith(inputs.owner, 'F') || startsWith(inputs.owner, 'G') || startsWith(inputs.owner, 'H') || startsWith(inputs.owner, 'I') || startsWith(inputs.owner, 'J') || startsWith(inputs.owner, 'K') || startsWith(inputs.owner, 'L') || startsWith(inputs.owner, 'M') || startsWith(inputs.owner, 'N') || startsWith(inputs.owner, 'O') || startsWith(inputs.owner, 'P') || startsWith(inputs.owner, 'Q') || startsWith(inputs.owner, 'R') || startsWith(inputs.owner, 'S') || startsWith(inputs.owner, 'T') || startsWith(inputs.owner, 'U') || startsWith(inputs.owner, 'V') || startsWith(inputs.owner, 'W') || startsWith(inputs.owner, 'X') || startsWith(inputs.owner, 'Y') || startsWith(inputs.owner, 'Z') }}"
+          
+          echo "Components ends with trailing comma: ${{ endsWith(inputs.components, ',') }}"
+
+          echo "${{ format('Risk level is {0}, owner is {1}, and components are {2}.', inputs.risk_level, inputs.owner, inputs.components) }}"
+
+  gate:
+    needs: classify
+    runs-on: ubuntu-latest
+
+    steps:
+
+      - name: High/Critical database gate
+        if: ${{ (inputs.risk_level == 'high' || inputs.risk_level == 'critical') && contains(inputs.components, 'database') }}
+        run: |
+          echo "Gate 1 satisfied: risk is high/critical AND components contain database."
+
+      - name: Critical or notification gate
+        if: ${{ inputs.risk_level == 'critical' || inputs.notify }}
+        run: |
+          echo "Gate 2 satisfied: risk is critical OR notification is enabled."
+
+      - name: Non-low non-dry-run gate
+        if: ${{ !inputs.dry_run && inputs.risk_level != 'low' }}
+        run: |
+          echo "Gate 3 satisfied: dry run is disabled AND risk is not low."
+
+  execute:
+    needs: gate
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+
+    steps:
+
+      - name: Step A - Forced dry-run failure
+        if: ${{ inputs.dry_run }}
+        run: |
+          echo "Dry run detected. Deliberately failing before execution."
+          exit 1
+
+      - name: Step B - Dry run stopped
+        if: ${{ failure() }}
+        run: |
+          echo "Dry run stopped before execution"
+
+      - name: Step C - Execution proceeded
+        if: ${{ success() && !failure() }}
+        run: |
+          echo "Execution proceeded"
+
+      - name: Step D - Job status summary
+        if: ${{ always() }}
+        run: |
+          echo "Gate result: ${{ needs.gate.result }}"
+          echo "Execute result so far: ${{ job.status }}"
+
+          if [[ "${{ needs.gate.result }}" == "success" ]]; then
+            echo "Gate succeeded."
+          elif [[ "${{ needs.gate.result }}" == "skipped" ]]; then
+            echo "Gate was skipped."
+          else
+            echo "Gate failed."
+          fi
+
+          if [[ "${{ job.status }}" == "success" ]]; then
+            echo "Execute is currently succeeding."
+          else
+            echo "Execute has already failed."
+          fi
+
+  close:
+    needs: execute
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+
+    steps:
+
+      - name: Close dispatcher
+        run: |
+          echo "${{ format('Risk: {0}, Owner: {1}, Dry run: {2}, CLOSED', inputs.risk_level, inputs.owner, inputs.dry_run) }}"
+          echo "Dispatcher closed"
